@@ -1,96 +1,62 @@
-from typing import List, Optional
-import random
-import time
+import uuid
+from typing import Optional, List
 
 
 class RawMaterial:
-    """Сырьё для производства."""
+    """Сырьё или полуфабрикат"""
     def __init__(self, name: str, quantity: int = 0):
+        self.id = uuid.uuid4()
         self.name = name
         self.quantity = quantity
 
-    def consume(self, amount: int) -> bool:
-        """Потратить часть сырья."""
-        if self.quantity >= amount:
-            self.quantity -= amount
-            return True
-        return False
-
-    def add(self, amount: int):
-        """Добавить сырьё."""
-        self.quantity += amount
+    def __repr__(self):
+        return f"<RawMaterial {self.name} x{self.quantity}>"
 
 
 class Product:
-    """Готовая продукция."""
-    def __init__(self, name: str, quantity: int = 0):
+    """Готовый продукт"""
+    def __init__(self, name: str, from_materials: Optional[List[RawMaterial]] = None):
+        self.id = uuid.uuid4()
         self.name = name
-        self.quantity = quantity
+        self.from_materials = from_materials or []
 
-    def add(self, amount: int):
-        self.quantity += amount
+    def __repr__(self):
+        return f"<Product {self.name}>"
 
 
 class Machine:
-    """Станок, который превращает сырьё в продукт."""
-    def __init__(self, name: str, input_name: str, output_name: str,
-                 speed: float = 1.0, efficiency: float = 1.0):
-        self.name = name
-        self.input_name = input_name
-        self.output_name = output_name
-        self.speed = speed  
-        self.efficiency = efficiency  
-        self.active = True
-        self.progress = 0.0
+    """Производственный инструмент (станок)"""
+    def __init__(self, name: Optional[str] = None, efficiency: float = 1.0):
+        self.id = uuid.uuid4()
+        self.name = name or f"Machine-{str(self.id)[:4]}"
+        self.efficiency = efficiency
+        self.input_materials: List[RawMaterial] = []
+        self.output_products: List[Product] = []
 
-    def process(self, raw: RawMaterial, product: Product, dt: float = 1.0):
-        """Обработать часть сырья за dt секунд."""
-        if not self.active:
-            return
+    def process(self):
+        """Преобразует сырьё в продукт"""
+        if not self.input_materials:
+            return None
+        material = self.input_materials.pop(0)
+        product_name = f"Processed {material.name}"
+        product = Product(name=product_name, from_materials=[material])
+        self.output_products.append(product)
+        return product
 
-        self.progress += self.speed * dt
-        while self.progress >= 1.0:
-            self.progress -= 1.0
-            if raw.consume(1):
-                if random.random() <= self.efficiency:
-                    product.add(1)
-            else:
-                self.progress = 0
-                break
+    def __repr__(self):
+        return f"<Machine {self.name} (eff={self.efficiency})>"
 
 
 class Transport:
-    """Транспорт перемещает ресурсы между объектами."""
-    def __init__(self, name: str, speed: float = 1.0, capacity: int = 10):
-        self.name = name
+    """Транспортировка между станками"""
+    def __init__(self, name: Optional[str] = None, speed: float = 1.0):
+        self.id = uuid.uuid4()
+        self.name = name or f"Transport-{str(self.id)[:4]}"
         self.speed = speed
-        self.capacity = capacity
-        self.load = 0
 
-    def move(self, source: RawMaterial, target: RawMaterial):
-        """Переместить часть ресурсов."""
-        amount = min(source.quantity, self.capacity)
-        if amount > 0:
-            source.consume(amount)
-            time.sleep(1.0 / self.speed)  
-            target.add(amount)
+    def move(self, material: RawMaterial, from_machine: Machine, to_machine: Machine):
+        """Перемещает материал между станками"""
+        to_machine.input_materials.append(material)
 
-
-class Storage:
-    """Склад для хранения ресурсов."""
-    def __init__(self, name: str, capacity: int = 100):
-        self.name = name
-        self.capacity = capacity
-        self.contents = {}
-
-    def add(self, name: str, amount: int):
-        if self.contents.get(name, 0) + amount <= self.capacity:
-            self.contents[name] = self.contents.get(name, 0) + amount
-            return True
-        return False
-
-    def get(self, name: str, amount: int) -> bool:
-        if self.contents.get(name, 0) >= amount:
-            self.contents[name] -= amount
-            return True
-        return False
+    def __repr__(self):
+        return f"<Transport {self.name} (speed={self.speed})>"
