@@ -4,7 +4,7 @@ from PyQt6.QtWidgets import (
     QLabel, QGraphicsDropShadowEffect
 )
 from PyQt6.QtSvgWidgets import QGraphicsSvgItem
-from PyQt6.QtGui import QBrush, QColor, QPen, QTransform
+from PyQt6.QtGui import QBrush, QColor, QPen, QTransform, QPainter
 from PyQt6.QtCore import Qt, QEvent
 
 from core.entities import Machine, RawMaterial, Transport
@@ -96,7 +96,7 @@ class SimulationWindow(QWidget):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Симуляция производственного процесса")
-        self.setMinimumSize(1000, 700)
+        self.resize(1000, 700)
 
         layout = QVBoxLayout(self)
         button_layout = QHBoxLayout()
@@ -129,13 +129,13 @@ class SimulationWindow(QWidget):
 
         self.scene = QGraphicsScene()
         self.view = QGraphicsView(self.scene)
+        self.view.setRenderHint(QPainter.RenderHint.Antialiasing)
+        self.view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.view.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.view.setDragMode(QGraphicsView.DragMode.RubberBandDrag)
         layout.addWidget(self.view)
 
         self.simulation = Simulation()
-
-        self._next_x = 10
-        self._next_y = 10
-        self._col_width = 140
 
         self.connect_mode = False
         self.first_item = None
@@ -150,8 +150,14 @@ class SimulationWindow(QWidget):
         self.view.viewport().installEventFilter(self)
 
     def _place_new(self, item):
-        item.setPos(self._next_x, self._next_y)
-        self._next_x += self._col_width
+        view_rect = self.view.mapToScene(self.view.viewport().rect()).boundingRect()
+        
+        x = view_rect.left() + 20
+        y = view_rect.top() + 20
+        
+        item.setPos(x, y)
+        
+        self.view.ensureVisible(item)
 
     def add_machine(self):
         logic = self.simulation.add_machine(name="Станок")
