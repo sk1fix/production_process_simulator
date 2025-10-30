@@ -3,7 +3,6 @@ from .entities import RawMaterial, Machine, Transport, Product
 
 
 class Simulation:
-    """Управляет всеми объектами и процессами"""
     def __init__(self):
         self.materials: List[RawMaterial] = []
         self.machines: List[Machine] = []
@@ -38,9 +37,6 @@ class Simulation:
         self.transports = [t for t in self.transports if t.id != transport_id]
 
     def depart_transport(self, transport: Transport):
-        """Зарегистрировать уехавший транспорт и удалить его из модели.
-        Теперь очищаем storage чтобы не было повторного учёта.
-        """
         try:
             cnt = len(transport.storage)
         except Exception:
@@ -57,7 +53,6 @@ class Simulation:
         self.products = [p for p in self.products if p.id != product_id]
 
     def run_step(self):
-        """Один шаг симуляции"""
         for machine in self.machines:
             result = machine.process()
             if result:
@@ -67,7 +62,6 @@ class Simulation:
         self.time += 1
 
     def get_state(self):
-        """Возвращает текущее состояние"""
         return {
             "time": self.time,
             "materials": [m.name for m in self.materials],

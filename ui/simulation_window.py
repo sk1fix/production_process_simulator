@@ -5,14 +5,13 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtSvgWidgets import QGraphicsSvgItem
 from PyQt6.QtGui import QBrush, QColor, QPen, QTransform, QPainter
-from PyQt6.QtCore import Qt, QEvent
+from PyQt6.QtCore import Qt, QEvent, QRectF
 
 from core.entities import Machine, RawMaterial, Transport
 from core.simulation import Simulation
 
 
 class SvgItem(QGraphicsSvgItem):
-    """Базовый элемент на сцене"""
     def __init__(self, svg_path, logic_obj=None, scale_percent=100):
         super().__init__(svg_path)
         self.logic_obj = logic_obj
@@ -21,16 +20,17 @@ class SvgItem(QGraphicsSvgItem):
             QGraphicsSvgItem.GraphicsItemFlag.ItemIsSelectable |
             QGraphicsSvgItem.GraphicsItemFlag.ItemSendsGeometryChanges
         )
-        
-        self.connections_out = []  
-        self.connections_in = [] 
-        
+
+        self.connections_out = []
+        self.connections_in = []
+
         self.out_lines = []
         self.in_lines = []
 
         scale_factor = scale_percent / 100.0
         self.setTransform(QTransform().scale(scale_factor, scale_factor))
         self.highlight_effect = None
+        self.setCacheMode(QGraphicsItem.CacheMode.NoCache)
 
     def itemChange(self, change, value):
         if change == QGraphicsItem.GraphicsItemChange.ItemPositionHasChanged:
@@ -45,7 +45,7 @@ class ConnectionLine(QGraphicsLineItem):
         super().__init__()
         self.source = source
         self.target = target
-        self.setZValue(-1) 
+        self.setZValue(-1)
         if pen is None:
             pen = QPen(QColor("black"), 2)
         self.setPen(pen)
@@ -106,11 +106,12 @@ class SimulationWindow(QWidget):
         self.btn_add_conveyor = QPushButton("Конвейер")
         self.btn_add_transport = QPushButton("Транспорт")
         self.btn_connect = QPushButton("Соединить")
+        self.btn_delete = QPushButton("Удалить")
         self.btn_run = QPushButton("▶ Запустить")
 
         for btn in [
             self.btn_add_machine, self.btn_add_material, self.btn_add_conveyor,
-            self.btn_add_transport, self.btn_connect, self.btn_run
+            self.btn_add_transport, self.btn_connect, self.btn_run, self.btn_delete
         ]:
             button_layout.addWidget(btn)
 
@@ -130,8 +131,10 @@ class SimulationWindow(QWidget):
         self.scene = QGraphicsScene()
         self.view = QGraphicsView(self.scene)
         self.view.setRenderHint(QPainter.RenderHint.Antialiasing)
-        self.view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.view.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.view.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.view.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.view.setDragMode(QGraphicsView.DragMode.RubberBandDrag)
         layout.addWidget(self.view)
 
@@ -139,24 +142,34 @@ class SimulationWindow(QWidget):
 
         self.connect_mode = False
         self.first_item = None
+        self.delete_mode = False
 
         self.btn_add_machine.clicked.connect(self.add_machine)
         self.btn_add_material.clicked.connect(self.add_material)
         self.btn_add_conveyor.clicked.connect(self.add_conveyor)
         self.btn_add_transport.clicked.connect(self.add_transport)
         self.btn_connect.clicked.connect(self.toggle_connect_mode)
+        self.btn_delete.clicked.connect(self.toggle_delete_mode)
         self.btn_run.clicked.connect(self.run_simulation)
 
         self.view.viewport().installEventFilter(self)
 
+        self.scene.setItemIndexMethod(QGraphicsScene.ItemIndexMethod.NoIndex)
+        self.view.setCacheMode(QGraphicsView.CacheModeFlag(0))
+
+    def toggle_delete_mode(self):
+        self.delete_mode = not self.delete_mode
+        self.btn_delete.setText("Отмена" if self.delete_mode else "Удалить")
+
     def _place_new(self, item):
-        view_rect = self.view.mapToScene(self.view.viewport().rect()).boundingRect()
-        
+        view_rect = self.view.mapToScene(
+            self.view.viewport().rect()).boundingRect()
+
         x = view_rect.left() + 20
         y = view_rect.top() + 20
-        
+
         item.setPos(x, y)
-        
+
         self.view.ensureVisible(item)
 
     def add_machine(self):
@@ -190,26 +203,44 @@ class SimulationWindow(QWidget):
     def toggle_connect_mode(self):
         self.connect_mode = not self.connect_mode
         if self.first_item:
-            self.first_item.setBrush(QBrush(QColor(self.first_item.color_name)))
+            self.first_item.setBrush(
+                QBrush(QColor(self.first_item.color_name)))
             self.first_item = None
-        self.btn_connect.setText("Отмена" if self.connect_mode else "Соединить")
+        self.btn_connect.setText(
+            "Отмена" if self.connect_mode else "Соединить")
 
     def eventFilter(self, watched, event):
         if watched is self.view.viewport() and event.type() == QEvent.Type.MouseButtonPress:
-            if not self.connect_mode:
-                return False
-            if event.button() == Qt.MouseButton.LeftButton:
-                pos = self.view.mapToScene(event.position().toPoint())
+            pos = self.view.mapToScene(event.position().toPoint())
+
+            if self.delete_mode and event.button() == Qt.MouseButton.LeftButton:
+                items = self.scene.items(pos)
+                for it in items:
+                    if isinstance(it, SvgItem):
+                        for line in it.out_lines + it.in_lines:
+                            self.scene.removeItem(line)
+                        for other in it.connections_in:
+                            other.connections_out = [
+                                c for c in other.connections_out if c is not it]
+                        for other in it.connections_out:
+                            other.connections_in = [
+                                c for c in other.connections_in if c is not it]
+                        self.scene.removeItem(it)
+                        self.update_status()
+                        break
+                self.delete_mode = False
+                self.btn_delete.setText("Удалить")
+                return True
+
+            if self.connect_mode and event.button() == Qt.MouseButton.LeftButton:
                 items = self.scene.items(pos)
                 if not items:
                     return True
-                item = None
-                for it in items:
-                    if isinstance(it, SvgItem):
-                        item = it
-                        break
+                item = next(
+                    (it for it in items if isinstance(it, SvgItem)), None)
                 if item is None:
                     return True
+
                 if self.first_item is None:
                     highlight = QGraphicsDropShadowEffect()
                     highlight.setColor(QColor("yellow"))
@@ -242,10 +273,11 @@ class SimulationWindow(QWidget):
         return super().eventFilter(watched, event)
 
     def run_simulation(self):
-        materials_items = [i for i in list(self.scene.items()) if isinstance(i, MaterialItem)]
-
+        materials_items = [i for i in list(
+            self.scene.items()) if isinstance(i, MaterialItem)]
         if not materials_items:
-            QMessageBox.warning(self, "Нет сырья", "Добавьте хотя бы одно сырьё.")
+            QMessageBox.warning(self, "Нет сырья",
+                                "Добавьте хотя бы одно сырьё.")
             return
 
         visited = set()
@@ -253,24 +285,38 @@ class SimulationWindow(QWidget):
             raw = getattr(mat_item, "logic_obj", None)
             if raw is None:
                 continue
+
+            if not mat_item.connections_out:
+                continue
+
             print(f"[RUN] старт обработки сырья {raw.id} {raw.name}")
             self.process_chain(mat_item, raw, visited)
+
+            for line in mat_item.out_lines + mat_item.in_lines:
+                self.scene.removeItem(line)
+            mat_item.out_lines.clear()
+            mat_item.in_lines.clear()
+            mat_item.connections_out.clear()
+            mat_item.connections_in.clear()
+
             try:
-                self.scene.removeItem(mat_item)
+                if mat_item.scene() is not None:
+                    self.scene.removeItem(mat_item)
+                    del mat_item
             except Exception:
                 pass
 
+            self.scene.invalidate()
+            self.scene.update()
+            self.view.viewport().update()
+            self.view.repaint()
+
         self.update_status()
-        QMessageBox.information(self, "Готово", "Симуляция завершена!")
 
     def process_chain(self, item, material, visited=None):
-        """Рекурсивная обработка — защищена от повторной обработки одного и того же материала.
-        visited — set из material.id
-        """
         if visited is None:
             visited = set()
         if getattr(material, "id", None) in visited:
-            print(f"[SKIP] уже обработан {getattr(material,'id',None)}")
             return
         visited.add(getattr(material, "id", None))
 
@@ -286,14 +332,16 @@ class SimulationWindow(QWidget):
                     continue
 
                 new_material, product = res
-                print(f"[PROC] {machine_logic.name} -> продукт {product.name} ({new_material.id})")
+                print(
+                    f"[PROC] {machine_logic.name} -> продукт {product.name} ({new_material.id})")
                 try:
                     self.simulation.products.append(product)
                 except Exception:
                     pass
                 trans = self.find_transport(target)
                 if trans:
-                    print(f"[FIND] transport {trans.logic_obj.name} для {new_material.id}")
+                    print(
+                        f"[FIND] transport {trans.logic_obj.name} для {new_material.id}")
                     moved = False
                     try:
                         moved = trans.logic_obj.move(new_material, None, None)
@@ -305,7 +353,8 @@ class SimulationWindow(QWidget):
                             moved = False
 
                     if not moved:
-                        print(f"[FULL] transport {trans.logic_obj.name} полон, вызываю handle_transport_full")
+                        print(
+                            f"[FULL] transport {trans.logic_obj.name} полон, вызываю handle_transport_full")
                         self.handle_transport_full(trans, new_material)
 
                     continue
@@ -335,9 +384,9 @@ class SimulationWindow(QWidget):
 
                 if not moved:
                     self.handle_transport_full(target, material)
+        self.update_status()
 
     def find_transport(self, start_item):
-        """DFS: найти первый TransportItem вниз по графу от start_item (без зацикливания)."""
         visited = set()
         stack = [start_item]
         while stack:
@@ -352,16 +401,16 @@ class SimulationWindow(QWidget):
         return None
 
     def update_status(self):
-        """Обновление информации на панели статуса."""
         mats = len(self.simulation.materials)
         prods = len(self.simulation.products)
         self.lbl_materials.setText(f"Сырьё: {mats}")
         self.lbl_products.setText(f"Продуктов: {prods}")
 
-        transports = [i for i in self.scene.items() if isinstance(i, TransportItem)]
+        transports = [i for i in self.scene.items(
+        ) if isinstance(i, TransportItem)]
         total_storage = 0
         total_capacity = 0
-        seen_ids = set()  
+        seen_ids = set()
 
         for t in transports:
             logic = getattr(t, "logic_obj", None)
@@ -378,18 +427,14 @@ class SimulationWindow(QWidget):
                 total_storage += len(getattr(t, "storage", []))
                 total_capacity += getattr(logic, "capacity", 5)
 
-        self.lbl_transports.setText(f"Транспорт: {total_storage}/{total_capacity}")
+        self.lbl_transports.setText(
+            f"Транспорт: {total_storage}/{total_capacity}")
 
         dt = getattr(self.simulation, "departed_transports_count", 0)
         dp = getattr(self.simulation, "departed_products_count", 0)
         self.lbl_departed.setText(f"Уехало: {dt} шт., продуктов: {dp}")
 
     def handle_transport_full(self, transport_item, material):
-        """Обработать переполнение транспорта:
-        - зарегистрировать уезд в модели,
-        - удалить старый транспорт и его связи,
-        - создать новый транспорт на том же месте и попытаться положить материал в него.
-        """
         if transport_item is None:
             return
 
@@ -406,7 +451,8 @@ class SimulationWindow(QWidget):
 
         for src in incoming:
             try:
-                src.connections_out = [x for x in getattr(src, "connections_out", []) if x is not transport_item]
+                src.connections_out = [x for x in getattr(
+                    src, "connections_out", []) if x is not transport_item]
             except Exception:
                 pass
             try:
@@ -501,3 +547,4 @@ class SimulationWindow(QWidget):
                 new_item.storage.append(material)
             except Exception:
                 pass
+        self.update_status()
