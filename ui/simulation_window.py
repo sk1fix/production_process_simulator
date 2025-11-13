@@ -1,4 +1,5 @@
 import uuid
+import json
 
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout,
@@ -13,6 +14,7 @@ from core.entities import Machine, RawMaterial, Transport, Product, Conveyor
 from core.simulation import Simulation
 from database.db_manager import DatabaseManager
 from config import CONNECTOR
+
 
 class SvgItem(QGraphicsSvgItem):
     def __init__(self, svg_path, logic_obj=None, scale_percent=100):
@@ -77,7 +79,7 @@ class MaterialItem(SvgItem):
 class ConveyorItem(SvgItem):
     def __init__(self, logic_obj=None):
         if logic_obj is None:
-            logic_obj = {"type": "conveyor"}
+            logic_obj = Conveyor(name="Конвейер")
         super().__init__("assets/conveyor.svg", logic_obj, scale_percent=10)
 
 
@@ -199,7 +201,6 @@ class SimulationWindow(QWidget):
         self.view.ensureVisible(item)
 
     def _restore_scene_from_simulation(self):
-        # Очистим сцену
         for it in list(self.scene.items()):
             if isinstance(it, SvgItem):
                 try:
@@ -207,7 +208,6 @@ class SimulationWindow(QWidget):
                 except Exception:
                     pass
 
-        # Добавляем материалы
         x_offset, y_offset = 20, 20
         for mat in self.simulation.materials:
             item = MaterialItem(mat)
@@ -215,7 +215,6 @@ class SimulationWindow(QWidget):
             self.scene.addItem(item)
             y_offset += 60
 
-        # Добавляем машины
         x_offset = 200
         y_offset = 20
         for m in self.simulation.machines:
@@ -224,7 +223,6 @@ class SimulationWindow(QWidget):
             self.scene.addItem(item)
             y_offset += 120
 
-        # Добавляем транспорты
         x_offset = 400
         y_offset = 20
         for t in self.simulation.transports:
@@ -235,7 +233,7 @@ class SimulationWindow(QWidget):
         x_offset = 600
         y_offset = 20
         for c in self.simulation.conveyors:
-            item = ConveyorItem(c)  
+            item = ConveyorItem(c)
             item.setPos(x_offset, y_offset)
             self.scene.addItem(item)
             y_offset += 100
@@ -257,7 +255,7 @@ class SimulationWindow(QWidget):
         self.update_status()
 
     def add_conveyor(self):
-        logic = {"type": "conveyor"}
+        logic = self.simulation.add_conveyor()
         item = ConveyorItem(logic)
         self._place_new(item)
         self.scene.addItem(item)
@@ -275,47 +273,54 @@ class SimulationWindow(QWidget):
         try:
             import json
 
-            # Если конфиг сохранён как JSON-строка — парсим его
             if isinstance(config_data, str):
                 config_data = json.loads(config_data)
 
-            # 1. Восстанавливаем состояние логики (в симуляции)
             self.simulation.load_state(config_data)
+            print("[DEBUG] config_data:", config_data)
+            print("[DEBUG] Материалов:", len(self.simulation.materials))
+            print("[DEBUG] Машин:", len(self.simulation.machines))
+            print("[DEBUG] Транспорта:", len(self.simulation.transports))
+            print("[DEBUG] Конвейеров:", len(self.simulation.conveyors))
 
-            # 2. Очищаем сцену
             self.scene.clear()
 
-            # 3. Восстанавливаем визуальные элементы
+            x_offset, y_offset = 20, 20
+
             for m in self.simulation.materials:
                 item = MaterialItem(m)
-                self._place_new(item)
+                item.setPos(x_offset, y_offset)
                 self.scene.addItem(item)
+                y_offset += 60
 
+            x_offset, y_offset = 200, 20
             for machine in self.simulation.machines:
                 item = MachineItem(machine)
-                self._place_new(item)
+                item.setPos(x_offset, y_offset)
                 self.scene.addItem(item)
+                y_offset += 120
 
+            x_offset, y_offset = 400, 20
             for t in self.simulation.transports:
                 item = TransportItem(t)
-                self._place_new(item)
+                item.setPos(x_offset, y_offset)
                 self.scene.addItem(item)
+                y_offset += 120
 
+            x_offset, y_offset = 600, 20
             for c in self.simulation.conveyors:
                 item = ConveyorItem(c)
-                self._place_new(item)
+                item.setPos(x_offset, y_offset)
                 self.scene.addItem(item)
+                y_offset += 100
 
-            # 4. Обновляем сцену
             self.view.setScene(self.scene)
-            self.view.fitInView(self.scene.sceneRect(), mode=1)
             self.update_status()
 
             print("[RESTORE] Конфигурация успешно восстановлена из базы данных")
 
         except Exception as e:
             print(f"[RESTORE] Ошибка при восстановлении конфигурации: {e}")
-
 
     def save_session_stats(self, finalize: bool = True):
         """
@@ -327,11 +332,10 @@ class SimulationWindow(QWidget):
         except Exception:
             config = {}
 
-        # посчитаем статистику
-        raw_used = len([m for m in self.simulation.materials])  # приближённо
+        raw_used = len([m for m in self.simulation.materials])
         products_made = len(self.simulation.products)
-        # транспорт: заполненность
-        transports = [i for i in self.scene.items() if isinstance(i, TransportItem)]
+        transports = [i for i in self.scene.items(
+        ) if isinstance(i, TransportItem)]
         total_storage = 0
         total_capacity = 0
         seen_ids = set()
@@ -348,13 +352,14 @@ class SimulationWindow(QWidget):
             except Exception:
                 total_storage += len(getattr(t, "storage", []))
                 total_capacity += getattr(logic, "capacity", 5)
-        transport_capacity = (total_storage / total_capacity) if total_capacity else 0.0
-        transports_sent = getattr(self.simulation, "departed_transports_count", 0)
+        transport_capacity = (
+            total_storage / total_capacity) if total_capacity else 0.0
+        transports_sent = getattr(
+            self.simulation, "departed_transports_count", 0)
 
         try:
             if not self.current_session_id:
                 self.current_session_id = self.db.create_session_record(config)
-            # обновим запись
             self.db.update_session_record(
                 self.current_session_id,
                 end_time=None if not finalize else None,
@@ -364,7 +369,6 @@ class SimulationWindow(QWidget):
                 transports_sent=transports_sent,
                 config_data=config
             )
-            # пометим как последнюю
             self.db.save_last_session(self.current_session_id)
             print(f"[DB] Сессия {self.current_session_id} сохранена.")
         except Exception as e:
@@ -443,119 +447,192 @@ class SimulationWindow(QWidget):
         return super().eventFilter(watched, event)
 
     def run_simulation(self):
-        materials_items = [i for i in list(
-            self.scene.items()) if isinstance(i, MaterialItem)]
+        materials_items = [i for i in list(self.scene.items())
+                           if isinstance(i, MaterialItem) and i.scene() is not None]
+
         if not materials_items:
             QMessageBox.warning(self, "Нет сырья",
                                 "Добавьте хотя бы одно сырьё.")
             return
 
+        print(
+            f"[RUN_SIMULATION] Начало обработки {len(materials_items)} материалов")
+
         visited = set()
+        processed_count = 0
+
         for mat_item in materials_items:
+            if mat_item.scene() is None:
+                continue
+
             raw = getattr(mat_item, "logic_obj", None)
             if raw is None:
                 continue
 
             if not mat_item.connections_out:
+                print(
+                    f"[RUN_SIMULATION] Материал {raw.name} не имеет исходящих связей, пропускаем")
                 continue
 
-            print(f"[RUN] старт обработки сырья {raw.id} {raw.name}")
+            print(
+                f"[RUN_SIMULATION] Обрабатываем материал {raw.id} {raw.name}")
             self.process_chain(mat_item, raw, visited)
-
-            for line in mat_item.out_lines + mat_item.in_lines:
-                self.scene.removeItem(line)
-            mat_item.out_lines.clear()
-            mat_item.in_lines.clear()
-            mat_item.connections_out.clear()
-            mat_item.connections_in.clear()
+            processed_count += 1
 
             try:
+                for line in mat_item.out_lines + mat_item.in_lines:
+                    if line.scene():
+                        self.scene.removeItem(line)
+                mat_item.out_lines.clear()
+                mat_item.in_lines.clear()
+                mat_item.connections_out.clear()
+                mat_item.connections_in.clear()
+
                 if mat_item.scene() is not None:
                     self.scene.removeItem(mat_item)
-                    del mat_item
-            except Exception:
-                pass
 
-            self.scene.invalidate()
-            self.scene.update()
-            self.view.viewport().update()
-            self.view.repaint()
+                print(f"[RUN_SIMULATION] Визуальный элемент материала удален")
+            except Exception as e:
+                print(
+                    f"[RUN_SIMULATION] Ошибка удаления визуального элемента: {e}")
+
+        print(f"[RUN_SIMULATION] Обработано материалов: {processed_count}")
+        print(
+            f"[RUN_SIMULATION] Продуктов в симуляции: {len(self.simulation.products)}")
+        print(
+            f"[RUN_SIMULATION] Материалов в симуляции: {len(self.simulation.materials)}")
+        print(
+            f"[RUN_SIMULATION] Отправлено транспортов: {self.simulation.departed_transports_count}")
+        print(
+            f"[RUN_SIMULATION] Отправлено продуктов: {self.simulation.departed_products_count}")
 
         self.update_status()
         self.save_session_stats(finalize=False)
 
+        self.scene.invalidate()
+        self.view.viewport().update()
+
     def process_chain(self, item, material, visited=None):
         if visited is None:
             visited = set()
-        if getattr(material, "id", None) in visited:
+
+        material_id = getattr(material, "id", None)
+        if material_id in visited:
+            print(
+                f"[PROCESS_CHAIN] Материал {material_id} уже обработан, пропускаем")
             return
-        visited.add(getattr(material, "id", None))
+
+        visited.add(material_id)
+
+        print(
+            f"[PROCESS_CHAIN] Обрабатываем {material.name} через {len(item.connections_out)} связей")
 
         for target in item.connections_out:
+            print(f"[PROCESS_CHAIN] Цель: {type(target).__name__}")
+
             if isinstance(target, MachineItem):
                 machine_logic = target.logic_obj
                 if machine_logic is None:
                     continue
 
+                print(
+                    f"[PROCESS_CHAIN] Добавляем материал в машину {machine_logic.name}")
                 machine_logic.input_materials.append(material)
+
                 res = machine_logic.process()
                 if not res:
+                    print(
+                        f"[PROCESS_CHAIN] Машина {machine_logic.name} не смогла обработать материал")
                     continue
 
                 new_material, product = res
                 print(
-                    f"[PROC] {machine_logic.name} -> продукт {product.name} ({new_material.id})")
+                    f"[PROCESS_CHAIN] {machine_logic.name} -> продукт {product.name}")
+
                 try:
                     self.simulation.products.append(product)
-                except Exception:
-                    pass
+                    print(
+                        f"[PROCESS_CHAIN] Продукт добавлен в симуляцию, всего продуктов: {len(self.simulation.products)}")
+                except Exception as e:
+                    print(f"[PROCESS_CHAIN] Ошибка добавления продукта: {e}")
+
                 trans = self.find_transport(target)
                 if trans:
                     print(
-                        f"[FIND] transport {trans.logic_obj.name} для {new_material.id}")
-                    moved = False
-                    try:
-                        moved = trans.logic_obj.move(new_material, None, None)
-                    except Exception:
-                        if len(trans.storage) < (trans.logic_obj.capacity if isinstance(trans.logic_obj, Transport) else 5):
-                            trans.storage.append(new_material)
-                            moved = True
+                        f"[PROCESS_CHAIN] Найден транспорт {trans.logic_obj.name} для {new_material.id}")
+
+                    logic = trans.logic_obj
+                    if isinstance(logic, Transport):
+                        if len(logic.storage) >= logic.capacity:
+                            print(
+                                f"[PROCESS_CHAIN] Транспорт полон ({len(logic.storage)}/{logic.capacity}), вызываем handle_transport_full")
+                            self.handle_transport_full(trans, new_material)
                         else:
-                            moved = False
-
-                    if not moved:
-                        print(
-                            f"[FULL] transport {trans.logic_obj.name} полон, вызываю handle_transport_full")
-                        self.handle_transport_full(trans, new_material)
-
-                    continue
+                            logic.storage.append(new_material)
+                            print(
+                                f"[PROCESS_CHAIN] Материал добавлен в транспорт: {len(logic.storage)}/{logic.capacity}")
+                            self.update_status()
+                    else:
+                        storage = getattr(trans, "storage", [])
+                        capacity = getattr(logic, "capacity", 5)
+                        if len(storage) >= capacity:
+                            print(
+                                f"[PROCESS_CHAIN] TransportItem полон ({len(storage)}/{capacity}), вызываем handle_transport_full")
+                            self.handle_transport_full(trans, new_material)
+                        else:
+                            storage.append(new_material)
+                            print(
+                                f"[PROCESS_CHAIN] Материал добавлен в TransportItem: {len(storage)}/{capacity}")
+                            self.update_status()
 
                 else:
                     try:
                         self.simulation.materials.append(new_material)
-                    except Exception:
-                        pass
-
-                self.process_chain(target, new_material, visited)
+                        print(
+                            f"[PROCESS_CHAIN] Новый материал добавлен в симуляцию")
+                    except Exception as e:
+                        print(
+                            f"[PROCESS_CHAIN] Ошибка добавления нового материала: {e}")
 
             elif isinstance(target, ConveyorItem):
+                print(f"[PROCESS_CHAIN] Проходим через конвейер")
                 self.process_chain(target, material, visited)
 
             elif isinstance(target, TransportItem):
                 transport_logic = target.logic_obj
-                moved = False
-                if isinstance(transport_logic, Transport):
-                    moved = transport_logic.move(material, None, None)
-                else:
-                    if len(target.storage) < 5:
-                        target.storage.append(material)
-                        moved = True
-                    else:
-                        moved = False
 
-                if not moved:
-                    self.handle_transport_full(target, material)
-        self.update_status()
+                print(
+                    f"[PROCESS_CHAIN] Добавляем материал в транспорт {getattr(transport_logic, 'name', 'unknown')}")
+
+                if isinstance(transport_logic, Transport):
+                    if len(transport_logic.storage) >= transport_logic.capacity:
+                        print(
+                            f"[PROCESS_CHAIN] Транспорт полон ({len(transport_logic.storage)}/{transport_logic.capacity}), вызываем handle_transport_full")
+                        self.handle_transport_full(target, material)
+                    else:
+                        transport_logic.storage.append(material)
+                        print(
+                            f"[PROCESS_CHAIN] Material added to Transport: {len(transport_logic.storage)}/{transport_logic.capacity}")
+                        self.update_status()
+                else:
+                    storage = getattr(target, "storage", [])
+                    capacity = getattr(transport_logic, "capacity", 5)
+                    if len(storage) >= capacity:
+                        print(
+                            f"[PROCESS_CHAIN] TransportItem полон ({len(storage)}/{capacity}), вызываем handle_transport_full")
+                        self.handle_transport_full(target, material)
+                    else:
+                        storage.append(material)
+                        print(
+                            f"[PROCESS_CHAIN] Material added to TransportItem: {len(storage)}/{capacity}")
+                        self.update_status()
+
+        try:
+            self.simulation.remove_material(material.id)
+            print(
+                f"[PROCESS_CHAIN] Материал {material.name} удален из симуляции")
+        except Exception as e:
+            print(f"[PROCESS_CHAIN] Ошибка удаления материала: {e}")
 
     def find_transport(self, start_item):
         visited = set()
@@ -572,38 +649,66 @@ class SimulationWindow(QWidget):
         return None
 
     def update_status(self):
-        mats = len(self.simulation.materials)
-        prods = len(self.simulation.products)
-        self.lbl_materials.setText(f"Сырьё: {mats}")
-        self.lbl_products.setText(f"Продуктов: {prods}")
+        try:
+            mats = len(self.simulation.materials)
+            prods = len(self.simulation.products)
 
-        transports = [i for i in self.scene.items(
-        ) if isinstance(i, TransportItem)]
-        total_storage = 0
-        total_capacity = 0
-        seen_ids = set()
+            print(f"[UPDATE_STATUS] Материалы: {mats}, Продукты: {prods}")
 
-        for t in transports:
-            logic = getattr(t, "logic_obj", None)
-            if not isinstance(logic, Transport):
-                continue
-            if logic.id in seen_ids:
-                continue
-            seen_ids.add(logic.id)
+            self.lbl_materials.setText(f"Сырьё: {mats}")
+            self.lbl_products.setText(f"Продуктов: {prods}")
 
-            try:
-                total_storage += len(logic.storage)
-                total_capacity += logic.capacity
-            except Exception:
-                total_storage += len(getattr(t, "storage", []))
-                total_capacity += getattr(logic, "capacity", 5)
+            transports = [i for i in self.scene.items(
+            ) if isinstance(i, TransportItem)]
+            total_storage = 0
+            total_capacity = 0
 
-        self.lbl_transports.setText(
-            f"Транспорт: {total_storage}/{total_capacity}")
+            print(
+                f"[UPDATE_STATUS] Найдено транспортов на сцене: {len(transports)}")
 
-        dt = getattr(self.simulation, "departed_transports_count", 0)
-        dp = getattr(self.simulation, "departed_products_count", 0)
-        self.lbl_departed.setText(f"Уехало: {dt} шт., продуктов: {dp}")
+            for t in transports:
+                logic = getattr(t, "logic_obj", None)
+                if not logic:
+                    continue
+
+                try:
+                    if isinstance(logic, Transport):
+                        storage_count = len(logic.storage)
+                        capacity = logic.capacity
+                        total_storage += storage_count
+                        total_capacity += capacity
+                        print(
+                            f"[UPDATE_STATUS] Transport {logic.name}: {storage_count}/{capacity}")
+
+                    elif hasattr(t, "storage"):
+                        storage_count = len(t.storage)
+                        capacity = getattr(logic, "capacity", 5)
+                        total_storage += storage_count
+                        total_capacity += capacity
+                        print(
+                            f"[UPDATE_STATUS] TransportItem backup: {storage_count}/{capacity}")
+
+                except Exception as e:
+                    print(f"[UPDATE_STATUS] Ошибка транспорта: {e}")
+                    continue
+
+            transport_text = f"Транспорт: {total_storage}/{total_capacity}"
+            if total_capacity > 0:
+                percent = (total_storage / total_capacity) * 100
+                transport_text += f" ({percent:.1f}%)"
+
+            self.lbl_transports.setText(transport_text)
+
+            dt = getattr(self.simulation, "departed_transports_count", 0)
+            dp = getattr(self.simulation, "departed_products_count", 0)
+            departed_text = f"Уехало: {dt} шт., продуктов: {dp}"
+            self.lbl_departed.setText(departed_text)
+
+            print(
+                f"[UPDATE_STATUS] Итог: материалы={mats}, продукты={prods}, транспорты={total_storage}/{total_capacity}, уехало={dt} с {dp} продуктами")
+
+        except Exception as e:
+            print(f"[UPDATE_STATUS] Критическая ошибка: {e}")
 
     def handle_transport_full(self, transport_item, material):
         if transport_item is None:
@@ -612,10 +717,16 @@ class SimulationWindow(QWidget):
         logic = getattr(transport_item, "logic_obj", None)
 
         try:
-            if logic is not None:
+            if logic is not None and isinstance(logic, Transport):
+                products_count = len(logic.storage)
+                print(
+                    f"[TRANSPORT_FULL] Отправляем транспорт с {products_count} продуктами")
+
                 self.simulation.depart_transport(logic)
-        except Exception:
-            pass
+                print(
+                    f"[TRANSPORT_FULL] Транспорт отправлен, счетчики: транспорты={self.simulation.departed_transports_count}, продукты={self.simulation.departed_products_count}")
+        except Exception as e:
+            print(f"[TRANSPORT_FULL] Ошибка при отправке транспорта: {e}")
 
         pos = transport_item.pos()
         incoming = list(getattr(transport_item, "connections_in", []))
@@ -626,24 +737,22 @@ class SimulationWindow(QWidget):
                     src, "connections_out", []) if x is not transport_item]
             except Exception:
                 pass
-            try:
-                new_out_lines = []
-                for line in list(getattr(src, "out_lines", [])):
-                    if getattr(line, "target", None) is transport_item:
-                        try:
-                            if line in transport_item.in_lines:
-                                transport_item.in_lines.remove(line)
-                        except Exception:
-                            pass
-                        try:
-                            self.scene.removeItem(line)
-                        except Exception:
-                            pass
-                    else:
-                        new_out_lines.append(line)
-                src.out_lines = new_out_lines
-            except Exception:
-                pass
+
+            new_out_lines = []
+            for line in list(getattr(src, "out_lines", [])):
+                if getattr(line, "target", None) is transport_item:
+                    try:
+                        if line in transport_item.in_lines:
+                            transport_item.in_lines.remove(line)
+                    except Exception:
+                        pass
+                    try:
+                        self.scene.removeItem(line)
+                    except Exception:
+                        pass
+                else:
+                    new_out_lines.append(line)
+            src.out_lines = new_out_lines
 
         try:
             for line in list(getattr(transport_item, "out_lines", [])):
@@ -667,6 +776,13 @@ class SimulationWindow(QWidget):
             transport_item.connections_out.clear()
         except Exception:
             pass
+
+        try:
+            if logic and hasattr(logic, 'id'):
+                self.simulation.remove_transport(logic.id)
+        except Exception as e:
+            print(
+                f"[TRANSPORT_FULL] Ошибка при удалении транспорта из симуляции: {e}")
 
         try:
             self.scene.removeItem(transport_item)
@@ -694,31 +810,26 @@ class SimulationWindow(QWidget):
 
             line = ConnectionLine(src, new_item)
             self.scene.addItem(line)
-            try:
-                src.out_lines.append(line)
-            except Exception:
-                pass
-            try:
-                new_item.in_lines.append(line)
-            except Exception:
-                pass
+            src.out_lines.append(line)
+            new_item.in_lines.append(line)
 
         try:
-            ok = False
             if isinstance(new_logic, Transport):
-                ok = new_logic.move(material, None, None)
+                if len(new_logic.storage) < new_logic.capacity:
+                    new_logic.storage.append(material)
+                    print(
+                        f"[TRANSPORT_FULL] Материал добавлен в новый транспорт: {len(new_logic.storage)}/{new_logic.capacity}")
             else:
                 if len(new_item.storage) < getattr(new_logic, "capacity", 5):
                     new_item.storage.append(material)
-                    ok = True
-            if not ok:
-                new_item.storage.append(material)
         except Exception:
             try:
                 new_item.storage.append(material)
             except Exception:
                 pass
+
         self.update_status()
+
     def save_to_db(self):
         stats = self.simulation.get_state()
         config = {
@@ -739,18 +850,15 @@ class SimulationWindow(QWidget):
         self.products.clear()
 
         try:
-            # Материалы
             for m in state_dict.get("materials", []):
                 material = RawMaterial(
                     name=m.get("name", "Сырьё"),
                     quantity=m.get("quantity", 1)
                 )
-                # восстанавливаем id
                 if "id" in m:
                     material.id = m["id"]
                 self.materials.append(material)
 
-            # Машины
             for machine in state_dict.get("machines", []):
                 obj = Machine(
                     name=machine.get("name", "Станок"),
@@ -761,7 +869,6 @@ class SimulationWindow(QWidget):
                     obj.id = machine["id"]
                 self.machines.append(obj)
 
-            # Транспорт
             for t in state_dict.get("transports", []):
                 transport = Transport(
                     name=t.get("name", "Транспорт"),
@@ -771,7 +878,6 @@ class SimulationWindow(QWidget):
                 if "id" in t:
                     transport.id = t["id"]
 
-                # восстанавливаем загруженность
                 stored = t.get("storage", [])
                 for m in stored:
                     rm = RawMaterial(
@@ -782,7 +888,6 @@ class SimulationWindow(QWidget):
 
                 self.transports.append(transport)
 
-            # Продукты
             for p in state_dict.get("products", []):
                 product = Product(
                     name=p.get("name", "Продукт")
@@ -790,19 +895,18 @@ class SimulationWindow(QWidget):
                 if "id" in p:
                     product.id = p["id"]
                 self.products.append(product)
-            
+
             for c in state_dict.get("conveyors", []):
-                conveyor = Conveyor(
-                    name=c.get("name", "Конвейер")
-                )
+                conveyor = Conveyor(name=c.get("name", "Конвейер"))
                 if "id" in c:
                     conveyor.id = uuid.UUID(c["id"])
-                self.conveyors.append(conveyor)
+                self.simulation.conveyors.append(conveyor)
 
-            # Остальные параметры
             self.time = state_dict.get("time", 0.0)
-            self.departed_transports_count = state_dict.get("departed_transports_count", 0)
-            self.departed_products_count = state_dict.get("departed_products_count", 0)
+            self.departed_transports_count = state_dict.get(
+                "departed_transports_count", 0)
+            self.departed_products_count = state_dict.get(
+                "departed_products_count", 0)
 
             print("[LOAD_STATE] Симуляция успешно восстановлена из JSON")
 

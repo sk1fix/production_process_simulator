@@ -1,1 +1,0 @@
-CONNECTOR="mysql+mysqlconnector://user:password@localhost/simulator"

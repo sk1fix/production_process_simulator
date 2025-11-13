@@ -8,7 +8,7 @@ class Simulation:
         self.materials: List[RawMaterial] = []
         self.machines: List[Machine] = []
         self.transports: List[Transport] = []
-        self.conveyors: List[dict] = []
+        self.conveyors: List[Conveyor] = []
         self.products: List[Product] = []
         self.time = 0.0
         self.departed_transports_count = 0
@@ -33,13 +33,23 @@ class Simulation:
             self.time = float(state.get("time", 0.0))
         except Exception:
             self.time = 0.0
-        self.departed_transports_count = int(state.get("departed_transports_count", 0))
-        self.departed_products_count = int(state.get("departed_products_count", 0))
 
-        self.materials = [RawMaterial.from_dict(d) for d in state.get("materials", [])]
-        self.machines = [Machine.from_dict(d) for d in state.get("machines", [])]
-        self.transports = [Transport.from_dict(d) for d in state.get("transports", [])]
-        self.products = [Product.from_dict(d) for d in state.get("products", [])]
+        self.departed_transports_count = int(
+            state.get("departed_transports_count", 0))
+        self.departed_products_count = int(
+            state.get("departed_products_count", 0))
+
+        self.materials = [RawMaterial.from_dict(
+            d) for d in state.get("materials", [])]
+        self.machines = [Machine.from_dict(d)
+                         for d in state.get("machines", [])]
+        self.transports = [Transport.from_dict(
+            d) for d in state.get("transports", [])]
+        self.products = [Product.from_dict(d)
+                         for d in state.get("products", [])]
+
+        self.conveyors = [Conveyor.from_dict(d)
+                          for d in state.get("conveyors", [])]
 
     def add_material(self, name: str, quantity: int = 0):
         material = RawMaterial(name, quantity)
@@ -52,19 +62,31 @@ class Simulation:
         return machine
 
     def add_conveyor(self):
-        logic = {"type": "conveyor"}
-        item = Conveyor(logic)
-        self._place_new(item)
-        self.scene.addItem(item)
-        self.simulation.conveyors.append({"id": str(logic.get("id", uuid.uuid4())), "type": "conveyor"})
-        self.update_status()
+        logic = Conveyor(name="Конвейер")
+        self.conveyors.append(logic)
+        return logic
+
+    def remove_conveyor(self, material_id):
+        self.materials = [m for m in self.materials if m.id != material_id]
+
     def add_transport(self, name: Optional[str] = None, speed: float = 1.0):
         transport = Transport(name, speed)
         self.transports.append(transport)
         return transport
 
     def remove_material(self, material_id):
-        self.materials = [m for m in self.materials if m.id != material_id]
+        """Удаляет материал по ID"""
+        try:
+            if isinstance(material_id, str):
+                material_id = uuid.UUID(material_id)
+
+            initial_count = len(self.materials)
+            self.materials = [m for m in self.materials if m.id != material_id]
+            removed_count = initial_count - len(self.materials)
+            print(
+                f"[SIMULATION] Удалено материалов: {removed_count}, осталось: {len(self.materials)}")
+        except Exception as e:
+            print(f"[SIMULATION] Ошибка удаления материала {material_id}: {e}")
 
     def remove_machine(self, machine_id):
         self.machines = [m for m in self.machines if m.id != machine_id]
@@ -73,17 +95,25 @@ class Simulation:
         self.transports = [t for t in self.transports if t.id != transport_id]
 
     def depart_transport(self, transport: Transport):
+        """Отправляет транспорт и увеличивает счетчики ОДИН РАЗ"""
         try:
             cnt = len(transport.storage)
-        except Exception:
-            cnt = 0
-        self.departed_transports_count += 1
-        self.departed_products_count += cnt
-        try:
+            print(
+                f"[DEPART_TRANSPORT] Отправляем транспорт {transport.name} с {cnt} продуктами")
+
+            self.departed_transports_count += 1
+            self.departed_products_count += cnt
+
+            print(
+                f"[DEPART_TRANSPORT] Новые счетчики: транспорты={self.departed_transports_count}, продукты={self.departed_products_count}")
+
             transport.storage.clear()
-        except Exception:
-            pass
-        self.transports = [t for t in self.transports if t.id != transport.id]
+
+            self.transports = [
+                t for t in self.transports if t.id != transport.id]
+
+        except Exception as e:
+            print(f"[DEPART_TRANSPORT] Ошибка: {e}")
 
     def remove_product(self, product_id):
         self.products = [p for p in self.products if p.id != product_id]
@@ -106,6 +136,5 @@ class Simulation:
             "machines": [m.to_dict() for m in self.machines],
             "transports": [t.to_dict() for t in self.transports],
             "products": [p.to_dict() for p in self.products],
-            "conveyors": self.conveyors 
+            "conveyors": self.conveyors
         }
-

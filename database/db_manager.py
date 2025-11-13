@@ -4,11 +4,11 @@ from datetime import datetime
 from sqlalchemy import create_engine, Column, Integer, String, Float, DateTime, Text, Boolean
 from sqlalchemy.orm import declarative_base, sessionmaker
 
-# Путь к SQLite-базе
 DB_PATH = os.path.join(os.path.dirname(__file__), "simulation.db")
 DB_URL = f"sqlite:///{DB_PATH}"
 
 Base = declarative_base()
+
 
 class SessionData(Base):
     __tablename__ = "sessions"
@@ -34,7 +34,8 @@ class DatabaseManager:
     def create_session_record(self, config_data: dict) -> int:
         """Создает новую запись о сессии."""
         with self.Session() as session:
-            entry = SessionData(config_data=json.dumps(config_data, ensure_ascii=False, indent=2))
+            entry = SessionData(config_data=json.dumps(
+                config_data, ensure_ascii=False, indent=2))
             session.add(entry)
             session.commit()
             print(f"[DB] Создана новая сессия #{entry.id}")
@@ -43,20 +44,23 @@ class DatabaseManager:
     def update_session_record(self, session_id: int, **kwargs):
         """Обновляет данные существующей сессии."""
         with self.Session() as session:
-            entry = session.query(SessionData).filter(SessionData.id == session_id).first()
+            entry = session.query(SessionData).filter(
+                SessionData.id == session_id).first()
             if not entry:
                 print(f"[DB] Не найдена сессия #{session_id} для обновления.")
                 return
             for k, v in kwargs.items():
                 if hasattr(entry, k) and v is not None:
-                    setattr(entry, k, json.dumps(v, ensure_ascii=False, indent=2) if isinstance(v, (dict, list)) else v)
+                    setattr(entry, k, json.dumps(v, ensure_ascii=False,
+                            indent=2) if isinstance(v, (dict, list)) else v)
             session.commit()
             print(f"[DB] Сессия #{session_id} обновлена.")
 
     def get_last_session(self):
         """Возвращает последнюю сессию, отмеченную как последнюю."""
         with self.Session() as session:
-            last = session.query(SessionData).filter(SessionData.is_last == True).order_by(SessionData.id.desc()).first()
+            last = session.query(SessionData).filter(
+                SessionData.is_last == True).order_by(SessionData.id.desc()).first()
             if not last:
                 return None
             return {
@@ -74,7 +78,8 @@ class DatabaseManager:
         """Помечает текущую сессию как последнюю."""
         with self.Session() as session:
             session.query(SessionData).update({SessionData.is_last: False})
-            entry = session.query(SessionData).filter(SessionData.id == session_id).first()
+            entry = session.query(SessionData).filter(
+                SessionData.id == session_id).first()
             if entry:
                 entry.is_last = True
                 session.commit()

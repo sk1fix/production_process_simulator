@@ -1,1 +1,0 @@
-CONNECTOR="mysql+mysqlconnector://root:sk1fix(agaf)@localhost/simulator"

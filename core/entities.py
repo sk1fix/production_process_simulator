@@ -31,9 +31,10 @@ class Product:
 
     @staticmethod
     def from_dict(d: Dict[str, Any]) -> "Product":
-        materials = [RawMaterial.from_dict(m) for m in d.get("from_materials", [])]
+        materials = [RawMaterial.from_dict(m)
+                     for m in d.get("from_materials", [])]
         return Product(name=d.get("name", "Product"), from_materials=materials, id=d.get("id"))
-    
+
     def __repr__(self):
         return f"<Product {self.name}>"
 
@@ -62,12 +63,16 @@ class Machine:
     def from_dict(d: Dict[str, Any]) -> "Machine":
         m = Machine(name=d.get("name"), efficiency=float(d.get("efficiency", 1.0)),
                     required_materials=int(d.get("required_materials", 1)), id=d.get("id"))
-        m.input_materials = [RawMaterial.from_dict(x) for x in d.get("input_materials", [])]
-        m.output_products = [Product.from_dict(x) for x in d.get("output_products", [])]
+        m.input_materials = [RawMaterial.from_dict(
+            x) for x in d.get("input_materials", [])]
+        m.output_products = [Product.from_dict(
+            x) for x in d.get("output_products", [])]
         return m
-    
+
     def process(self):
         if len(self.input_materials) < self.required_materials:
+            print(
+                f"[MACHINE] Недостаточно материалов: {len(self.input_materials)}/{self.required_materials}")
             return None
 
         used = [self.input_materials.pop(0)
@@ -78,6 +83,10 @@ class Machine:
         product = Product(name=f"Product from {new_name}", from_materials=used)
 
         self.output_products.append(product)
+
+        print(
+            f"[MACHINE] Обработано: {new_name}, создан продукт: {product.name}")
+
         return new_material, product
 
     def __repr__(self):
@@ -108,6 +117,7 @@ class Transport:
                       capacity=int(d.get("capacity", 5)), id=d.get("id"))
         t.storage = [RawMaterial.from_dict(x) for x in d.get("storage", [])]
         return t
+
 
 class Conveyor:
     def __init__(self, name: str = "Конвейер", id: Optional[str] = None):
