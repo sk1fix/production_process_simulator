@@ -13,7 +13,6 @@ from PyQt6.QtCore import Qt, QEvent, QRectF
 from core.entities import Machine, RawMaterial, Transport, Product, Conveyor
 from core.simulation import Simulation
 from database.db_manager import DatabaseManager
-from config import CONNECTOR
 
 
 class SvgItem(QGraphicsSvgItem):
