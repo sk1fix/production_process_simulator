@@ -1,3 +1,5 @@
+import uuid
+
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout,
     QPushButton, QGraphicsScene, QGraphicsView, QMessageBox, QGraphicsItem, QGraphicsLineItem,
@@ -7,9 +9,10 @@ from PyQt6.QtSvgWidgets import QGraphicsSvgItem
 from PyQt6.QtGui import QBrush, QColor, QPen, QTransform, QPainter
 from PyQt6.QtCore import Qt, QEvent, QRectF
 
-from core.entities import Machine, RawMaterial, Transport
+from core.entities import Machine, RawMaterial, Transport, Product, Conveyor
 from core.simulation import Simulation
-
+from database.db_manager import DatabaseManager
+from config import CONNECTOR
 
 class SvgItem(QGraphicsSvgItem):
     def __init__(self, svg_path, logic_obj=None, scale_percent=100):
@@ -140,6 +143,29 @@ class SimulationWindow(QWidget):
 
         self.simulation = Simulation()
 
+        self.db = DatabaseManager()
+        last_session = self.db.get_last_session()
+        if last_session and last_session["config_data"]:
+            print("[DB] Загружен последний конфиг из базы данных")
+            self.restore_config(last_session["config_data"])
+        else:
+            print("[DB] Последний конфиг не найден, начинаем с пустого")
+        self.current_session_id = None
+
+        last = None
+        try:
+            last = self.db.get_last_session()
+        except Exception as e:
+            print("[DB] Ошибка при получении последней сессии:", e)
+
+        if last and last.get("config_data"):
+            try:
+                self.simulation.load_state(last["config_data"])
+                self._restore_scene_from_simulation()
+                self.current_session_id = last["id"]
+                print(f"[DB] Загружена сессия {self.current_session_id}")
+            except Exception as e:
+                print("[DB] Ошибка при восстановлении состояния:", e)
         self.connect_mode = False
         self.first_item = None
         self.delete_mode = False
@@ -172,6 +198,50 @@ class SimulationWindow(QWidget):
 
         self.view.ensureVisible(item)
 
+    def _restore_scene_from_simulation(self):
+        # Очистим сцену
+        for it in list(self.scene.items()):
+            if isinstance(it, SvgItem):
+                try:
+                    self.scene.removeItem(it)
+                except Exception:
+                    pass
+
+        # Добавляем материалы
+        x_offset, y_offset = 20, 20
+        for mat in self.simulation.materials:
+            item = MaterialItem(mat)
+            item.setPos(x_offset, y_offset)
+            self.scene.addItem(item)
+            y_offset += 60
+
+        # Добавляем машины
+        x_offset = 200
+        y_offset = 20
+        for m in self.simulation.machines:
+            item = MachineItem(m)
+            item.setPos(x_offset, y_offset)
+            self.scene.addItem(item)
+            y_offset += 120
+
+        # Добавляем транспорты
+        x_offset = 400
+        y_offset = 20
+        for t in self.simulation.transports:
+            item = TransportItem(t)
+            item.setPos(x_offset, y_offset)
+            self.scene.addItem(item)
+            y_offset += 120
+        x_offset = 600
+        y_offset = 20
+        for c in self.simulation.conveyors:
+            item = ConveyorItem(c)  
+            item.setPos(x_offset, y_offset)
+            self.scene.addItem(item)
+            y_offset += 100
+
+        self.update_status()
+
     def add_machine(self):
         logic = self.simulation.add_machine(name="Станок")
         item = MachineItem(logic)
@@ -199,6 +269,106 @@ class SimulationWindow(QWidget):
         self._place_new(item)
         self.scene.addItem(item)
         self.update_status()
+
+    def restore_config(self, config_data):
+        """Восстанавливает симуляцию и объекты на сцене из сохранённого конфига."""
+        try:
+            import json
+
+            # Если конфиг сохранён как JSON-строка — парсим его
+            if isinstance(config_data, str):
+                config_data = json.loads(config_data)
+
+            # 1. Восстанавливаем состояние логики (в симуляции)
+            self.simulation.load_state(config_data)
+
+            # 2. Очищаем сцену
+            self.scene.clear()
+
+            # 3. Восстанавливаем визуальные элементы
+            for m in self.simulation.materials:
+                item = MaterialItem(m)
+                self._place_new(item)
+                self.scene.addItem(item)
+
+            for machine in self.simulation.machines:
+                item = MachineItem(machine)
+                self._place_new(item)
+                self.scene.addItem(item)
+
+            for t in self.simulation.transports:
+                item = TransportItem(t)
+                self._place_new(item)
+                self.scene.addItem(item)
+
+            for c in self.simulation.conveyors:
+                item = ConveyorItem(c)
+                self._place_new(item)
+                self.scene.addItem(item)
+
+            # 4. Обновляем сцену
+            self.view.setScene(self.scene)
+            self.view.fitInView(self.scene.sceneRect(), mode=1)
+            self.update_status()
+
+            print("[RESTORE] Конфигурация успешно восстановлена из базы данных")
+
+        except Exception as e:
+            print(f"[RESTORE] Ошибка при восстановлении конфигурации: {e}")
+
+
+    def save_session_stats(self, finalize: bool = True):
+        """
+        Сохранить текущую сессию в БД: статистику и снимок конфигурации.
+        Если сессия ещё не создана — создаем запись.
+        """
+        try:
+            config = self.simulation.export_state()
+        except Exception:
+            config = {}
+
+        # посчитаем статистику
+        raw_used = len([m for m in self.simulation.materials])  # приближённо
+        products_made = len(self.simulation.products)
+        # транспорт: заполненность
+        transports = [i for i in self.scene.items() if isinstance(i, TransportItem)]
+        total_storage = 0
+        total_capacity = 0
+        seen_ids = set()
+        for t in transports:
+            logic = getattr(t, "logic_obj", None)
+            if not isinstance(logic, Transport):
+                continue
+            if logic.id in seen_ids:
+                continue
+            seen_ids.add(logic.id)
+            try:
+                total_storage += len(logic.storage)
+                total_capacity += logic.capacity
+            except Exception:
+                total_storage += len(getattr(t, "storage", []))
+                total_capacity += getattr(logic, "capacity", 5)
+        transport_capacity = (total_storage / total_capacity) if total_capacity else 0.0
+        transports_sent = getattr(self.simulation, "departed_transports_count", 0)
+
+        try:
+            if not self.current_session_id:
+                self.current_session_id = self.db.create_session_record(config)
+            # обновим запись
+            self.db.update_session_record(
+                self.current_session_id,
+                end_time=None if not finalize else None,
+                raw_used=raw_used,
+                products_made=products_made,
+                transport_capacity=float(transport_capacity),
+                transports_sent=transports_sent,
+                config_data=config
+            )
+            # пометим как последнюю
+            self.db.save_last_session(self.current_session_id)
+            print(f"[DB] Сессия {self.current_session_id} сохранена.")
+        except Exception as e:
+            print("[DB] Ошибка при сохранении сессии:", e)
 
     def toggle_connect_mode(self):
         self.connect_mode = not self.connect_mode
@@ -312,6 +482,7 @@ class SimulationWindow(QWidget):
             self.view.repaint()
 
         self.update_status()
+        self.save_session_stats(finalize=False)
 
     def process_chain(self, item, material, visited=None):
         if visited is None:
@@ -548,3 +719,99 @@ class SimulationWindow(QWidget):
             except Exception:
                 pass
         self.update_status()
+    def save_to_db(self):
+        stats = self.simulation.get_state()
+        config = {
+            "materials": [m.name for m in self.simulation.materials],
+            "machines": [m.name for m in self.simulation.machines],
+            "transports": [t.name for t in self.simulation.transports],
+        }
+        if self.db:
+            self.db.save_session(stats, config)
+            print("[DB] Состояние сохранено")
+
+    def load_state(self, state_dict):
+        """Восстанавливает состояние симуляции из сохранённого словаря (JSON)."""
+
+        self.materials.clear()
+        self.machines.clear()
+        self.transports.clear()
+        self.products.clear()
+
+        try:
+            # Материалы
+            for m in state_dict.get("materials", []):
+                material = RawMaterial(
+                    name=m.get("name", "Сырьё"),
+                    quantity=m.get("quantity", 1)
+                )
+                # восстанавливаем id
+                if "id" in m:
+                    material.id = m["id"]
+                self.materials.append(material)
+
+            # Машины
+            for machine in state_dict.get("machines", []):
+                obj = Machine(
+                    name=machine.get("name", "Станок"),
+                    efficiency=machine.get("efficiency", 1.0),
+                    required_materials=machine.get("required_materials", 1)
+                )
+                if "id" in machine:
+                    obj.id = machine["id"]
+                self.machines.append(obj)
+
+            # Транспорт
+            for t in state_dict.get("transports", []):
+                transport = Transport(
+                    name=t.get("name", "Транспорт"),
+                    speed=t.get("speed", 1.0),
+                    capacity=t.get("capacity", 5)
+                )
+                if "id" in t:
+                    transport.id = t["id"]
+
+                # восстанавливаем загруженность
+                stored = t.get("storage", [])
+                for m in stored:
+                    rm = RawMaterial(
+                        name=m.get("name", "Материал"),
+                        quantity=m.get("quantity", 1)
+                    )
+                    transport.storage.append(rm)
+
+                self.transports.append(transport)
+
+            # Продукты
+            for p in state_dict.get("products", []):
+                product = Product(
+                    name=p.get("name", "Продукт")
+                )
+                if "id" in p:
+                    product.id = p["id"]
+                self.products.append(product)
+            
+            for c in state_dict.get("conveyors", []):
+                conveyor = Conveyor(
+                    name=c.get("name", "Конвейер")
+                )
+                if "id" in c:
+                    conveyor.id = uuid.UUID(c["id"])
+                self.conveyors.append(conveyor)
+
+            # Остальные параметры
+            self.time = state_dict.get("time", 0.0)
+            self.departed_transports_count = state_dict.get("departed_transports_count", 0)
+            self.departed_products_count = state_dict.get("departed_products_count", 0)
+
+            print("[LOAD_STATE] Симуляция успешно восстановлена из JSON")
+
+        except Exception as e:
+            print(f"[LOAD_STATE] Ошибка при восстановлении: {e}")
+
+    def closeEvent(self, event):
+        try:
+            self.save_session_stats(finalize=True)
+        except Exception:
+            pass
+        super().closeEvent(event)

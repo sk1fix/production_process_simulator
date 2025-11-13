@@ -1,5 +1,6 @@
-from typing import List, Optional
-from .entities import RawMaterial, Machine, Transport, Product
+import uuid
+from typing import List, Optional, Dict, Any
+from .entities import RawMaterial, Machine, Transport, Product, Conveyor
 
 
 class Simulation:
@@ -7,10 +8,38 @@ class Simulation:
         self.materials: List[RawMaterial] = []
         self.machines: List[Machine] = []
         self.transports: List[Transport] = []
+        self.conveyors: List[dict] = []
         self.products: List[Product] = []
         self.time = 0.0
         self.departed_transports_count = 0
         self.departed_products_count = 0
+
+    def export_state(self) -> Dict[str, Any]:
+        """Возвращает сериализуемый словарь состояния симуляции."""
+        return {
+            "time": self.time,
+            "departed_transports_count": self.departed_transports_count,
+            "departed_products_count": self.departed_products_count,
+            "materials": [m.to_dict() for m in self.materials],
+            "conveyors": [c.to_dict() for c in self.conveyors],
+            "machines": [m.to_dict() for m in self.machines],
+            "transports": [t.to_dict() for t in self.transports],
+            "products": [p.to_dict() for p in self.products]
+        }
+
+    def load_state(self, state: Dict[str, Any]):
+        """Восстанавливает в памяти состояние симуляции из словаря."""
+        try:
+            self.time = float(state.get("time", 0.0))
+        except Exception:
+            self.time = 0.0
+        self.departed_transports_count = int(state.get("departed_transports_count", 0))
+        self.departed_products_count = int(state.get("departed_products_count", 0))
+
+        self.materials = [RawMaterial.from_dict(d) for d in state.get("materials", [])]
+        self.machines = [Machine.from_dict(d) for d in state.get("machines", [])]
+        self.transports = [Transport.from_dict(d) for d in state.get("transports", [])]
+        self.products = [Product.from_dict(d) for d in state.get("products", [])]
 
     def add_material(self, name: str, quantity: int = 0):
         material = RawMaterial(name, quantity)
@@ -22,6 +51,13 @@ class Simulation:
         self.machines.append(machine)
         return machine
 
+    def add_conveyor(self):
+        logic = {"type": "conveyor"}
+        item = Conveyor(logic)
+        self._place_new(item)
+        self.scene.addItem(item)
+        self.simulation.conveyors.append({"id": str(logic.get("id", uuid.uuid4())), "type": "conveyor"})
+        self.update_status()
     def add_transport(self, name: Optional[str] = None, speed: float = 1.0):
         transport = Transport(name, speed)
         self.transports.append(transport)
@@ -64,9 +100,12 @@ class Simulation:
     def get_state(self):
         return {
             "time": self.time,
-            "materials": [m.name for m in self.materials],
-            "machines": [m.name for m in self.machines],
-            "products": [p.name for p in self.products],
-            "departed_transports": self.departed_transports_count,
-            "departed_products": self.departed_products_count
+            "departed_transports_count": self.departed_transports_count,
+            "departed_products_count": self.departed_products_count,
+            "materials": [m.to_dict() for m in self.materials],
+            "machines": [m.to_dict() for m in self.machines],
+            "transports": [t.to_dict() for t in self.transports],
+            "products": [p.to_dict() for p in self.products],
+            "conveyors": self.conveyors 
         }
+

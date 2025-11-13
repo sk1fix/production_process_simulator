@@ -15,4 +15,5 @@ if __name__ == "__main__":
     palette.setColor(palette.ColorRole.ButtonText, QColor(0, 0, 0))
     app.setPalette(palette)
     window.show()
+    print('window opened')
     sys.exit(app.exec())
